@@ -1,9 +1,12 @@
 /**
  * @file
  * @author Erwin Meza Vega <emezav@unicauca.edu.co>
+ * @author Edward Esteban Dávila Salazar
+ * @author Miguel Angel Perez Mera
  * @copyright MIT License
 */
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -285,18 +288,31 @@ const gpt_partition_type gpt_partition_types[] = {
 	{0, 0, 0}
 };
 
-
 int is_protective_mbr(mbr * boot_record) {
-	/* TODO verificar si el MBR es un MBR de proteccion */
-	/* Retorna 1 si el boot record tiene una tabla de particiones
-	con solo una partición definida, de tipo GPT Protective MBR (0xEE) */
-	return 0;
+	int i, used = 0, protective = 0;
+
+	if (!is_mbr(boot_record)) {
+		return 0;
+	}
+	for (i = 0; i < MBR_PARTITIONS; i++) {
+		if (boot_record->partitions[i].type != MBR_TYPE_UNUSED) {
+			used++;
+			if (boot_record->partitions[i].type == MBR_TYPE_GPT) {
+				protective++;
+			}
+		}
+	}
+	//una sola particion definida y de tipo 0xEE
+	return used == 1 && protective == 1;
 }
 
 
 int is_valid_gpt_header(gpt_header * hdr) {
-	/* TODO retorna 1 si el encabezado es valido (verificar el valor del atributo signature)*/
-	return 0;
+	if (memcmp(hdr->signature, GPT_SIGNATURE, 8) != 0) {
+		return 0;
+	}
+	//el encabezado ocupa como maximo un sector
+	return hdr->header_size >= GPT_HEADER_MIN_SIZE && hdr->header_size <= 512;
 }
 
 
@@ -337,34 +353,93 @@ char * guid_to_str(guid * buf) {
 }
 
 char * gpt_decode_partition_name(char name[72]) {
+	//36 unidades UTF-16: cada una da hasta 3 bytes en UTF-8 (un par suplente da 4 bytes por dos unidades)
+	char * ptr = (char *)malloc(36 * 3 + 1);
+	unsigned char * src = (unsigned char *)name;
+	size_t n = 0;
+	unsigned int c, lo;
 	int i;
-	char * ptr = (char * )malloc((sizeof(short) * 36) + 1);
-	char * name_ptr = (char*)name;
 
-	for (i = 0; i< 36; i++) {
-		ptr[i] = name_ptr[i*2];
+	if (ptr == NULL) {
+		return NULL;
 	}
 
-	ptr[36] = 0;
+	for (i = 0; i < 36; i++) {
+		c = src[i * 2] | (src[i * 2 + 1] << 8);
+		if (c == 0) {
+			break;
+		}
+		if (c >= 0xD800 && c <= 0xDBFF && i + 1 < 36) {
+			lo = src[(i + 1) * 2] | (src[(i + 1) * 2 + 1] << 8);
+			if (lo >= 0xDC00 && lo <= 0xDFFF) {
+				c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+				i++;
+			}
+		}
+		//un suplente suelto no es texto valido
+		if (c >= 0xD800 && c <= 0xDFFF) {
+			c = '?';
+		}
+
+		if (c < 0x80) {
+			ptr[n++] = c;
+		} else if (c < 0x800) {
+			ptr[n++] = 0xC0 | (c >> 6);
+			ptr[n++] = 0x80 | (c & 0x3F);
+		} else if (c < 0x10000) {
+			ptr[n++] = 0xE0 | (c >> 12);
+			ptr[n++] = 0x80 | ((c >> 6) & 0x3F);
+			ptr[n++] = 0x80 | (c & 0x3F);
+		} else {
+			ptr[n++] = 0xF0 | (c >> 18);
+			ptr[n++] = 0x80 | ((c >> 12) & 0x3F);
+			ptr[n++] = 0x80 | ((c >> 6) & 0x3F);
+			ptr[n++] = 0x80 | (c & 0x3F);
+		}
+	}
+
+	ptr[n] = 0;
 
 	return ptr;
 }
 
 
 int is_null_descriptor(gpt_partition_descriptor * desc) {
+	unsigned char * bytes = (unsigned char *)&desc->partition_type_guid;
+	size_t i;
 
-	return 0;
+	for (i = 0; i < sizeof(guid); i++) {
+		if (bytes[i] != 0) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
+
+/* compara dos GUID en texto sin distinguir mayusculas: guid_to_str los da en minuscula y la tabla en mayuscula */
+static int same_guid(const char * a, const char * b) {
+	while (*a && *b) {
+		if (toupper((unsigned char)*a) != toupper((unsigned char)*b)) {
+			return 0;
+		}
+		a++;
+		b++;
+	}
+	return *a == *b;
+}
 
 
 const gpt_partition_type * get_gpt_partition_type(char * guid_str) {
+	static const gpt_partition_type unknown = { "Unknown", "Unknown partition type", "" };
+	int i;
 
-	/* TODO retornar el tipo de particion de acuerdo con el GUID especificado */
+	//en la tabla algunos GUID se repiten: gana el primero
+	for (i = 0; gpt_partition_types[i].guid != NULL; i++) {
+		if (same_guid(gpt_partition_types[i].guid, guid_str)) {
+			return &gpt_partition_types[i];
+		}
+	}
 
-	//Default: return first element of partition type array
-	return &gpt_partition_types[0];
+	return &unknown;
 }
-
-
-
