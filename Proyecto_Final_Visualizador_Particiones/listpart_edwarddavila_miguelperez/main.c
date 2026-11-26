@@ -304,30 +304,154 @@ static int print_mbr_disk(char * disk, mbr * boot, int verbose) {
 }
 
 
+/**
+* @brief Imprime la tabla de un disco con esquema GPT: MBR de proteccion, encabezado y particiones
+* @param disk Ruta del dispositivo
+* @param boot Sector 0 ya leido, con el MBR de proteccion
+* @param verbose 1 para imprimir detalle
+* @return 1 si todo salio bien, 0 si el encabezado o la tabla no son validos o no se pudieron leer
+*/
+static int print_gpt_disk(char * disk, mbr * boot, int verbose) {
+	gpt_header hdr;
+	gpt_partition_descriptor d;
+	unsigned long long total, sectors, i;
+	unsigned char * array;
+	char * guid_text, * type_guid, * name;
+	const gpt_partition_type * type;
+	unsigned long long size;
+
+	if (!read_lba_sector(disk, 1, (char *)&hdr)) {
+		report_read_error(disk, 1);
+		return 0;
+	}
+	if (!is_valid_gpt_header(&hdr)) {
+		fprintf(stderr, "listpart: el MBR es de proteccion pero el sector 1 no tiene un encabezado GPT valido\n");
+		return 0;
+	}
+
+	//no se confia en los valores del encabezado antes de reservar memoria con ellos
+	total = (unsigned long long)hdr.number_of_partition_entries * hdr.size_of_partition_entry;
+	if (hdr.number_of_partition_entries == 0 || hdr.size_of_partition_entry < GPT_DESCRIPTOR_SIZE ||
+			total > MAX_GPT_ARRAY) {
+		fprintf(stderr, "listpart: el encabezado GPT declara %u entradas de %u bytes, que no es razonable\n",
+			hdr.number_of_partition_entries, hdr.size_of_partition_entry);
+		return 0;
+	}
+	sectors = (total + SECTOR_SIZE - 1) / SECTOR_SIZE;
+
+	//la tabla se lee entera antes de imprimir nada, para no dejar una salida a medias si falla
+	array = (unsigned char *)malloc((size_t)(sectors * SECTOR_SIZE));
+	if (array == NULL) {
+		fprintf(stderr, "listpart: no hay memoria para leer la tabla de particiones\n");
+		return 0;
+	}
+	for (i = 0; i < sectors; i++) {
+		if (!read_lba_sector(disk, hdr.partition_entry_lba + i, (char *)(array + i * SECTOR_SIZE))) {
+			report_read_error(disk, hdr.partition_entry_lba + i);
+			free(array);
+			return 0;
+		}
+	}
+
+	printf("Disk initialized as GPT.\n");
+	printf("MBR Partition Table\n");
+	print_mbr_header(0);
+	for (i = 0; i < MBR_PARTITIONS; i++) {
+		if (boot->partitions[i].type != MBR_TYPE_UNUSED) {
+			print_mbr_row(&boot->partitions[i], boot->partitions[i].first_lba, 0, verbose, "");
+		}
+	}
+	printf("------------ ------------ ------------------------------------\n");
+
+	guid_text = guid_to_str(&hdr.disk_guid);
+	printf("GPT header\n");
+	printf("Revision: 0x%x\n", hdr.revision);
+	printf("First usable lba: %llu\n", hdr.first_usable_lba);
+	printf("Last usable lba: %llu\n", hdr.last_usable_lba);
+	printf("Disk GUID: %s\n", guid_text);
+	printf("Partition entry LBA: %llu\n", hdr.partition_entry_lba);
+	printf("Number of partition entries: %u\n", hdr.number_of_partition_entries);
+	printf("Size of a partition entry: %u\n", hdr.size_of_partition_entry);
+	printf("Total of partition table entries sectors: %llu\n", sectors);
+	printf("Size of a partition descriptor: %zu\n", sizeof(gpt_partition_descriptor));
+	free(guid_text);
+
+	printf("%-12s %-12s %-12s %-36s  %s\n", "Start LBA", "End LBA", "Size", "Type", "Partition name");
+	printf("------------ ------------ ------------ ------------------------------------  ------------------------------------\n");
+
+	for (i = 0; i < hdr.number_of_partition_entries; i++) {
+		memcpy(&d, array + i * hdr.size_of_partition_entry, sizeof(d));
+		if (is_null_descriptor(&d)) {
+			continue;
+		}
+
+		type_guid = guid_to_str(&d.partition_type_guid);
+		type = get_gpt_partition_type(type_guid);
+		name = gpt_decode_partition_name(d.name);
+		size = (d.last_lba >= d.first_lba) ? (d.last_lba - d.first_lba + 1) * SECTOR_SIZE : 0;
+
+		printf("%12llu %12llu %12llu %-36s  %s\n", d.first_lba, d.last_lba, size,
+			type->description, (name != NULL) ? name : "");
+
+		if (verbose) {
+			guid_text = guid_to_str(&d.unique_partition_guid);
+			printf("             tipo %s, GUID %s, atributos 0x%llx\n", type_guid, guid_text, d.attributes);
+			free(guid_text);
+		}
+		free(type_guid);
+		free(name);
+	}
+	printf("------------ ------------ ------------ ------------------------------------  ------------------------------------\n");
+
+	free(array);
+	return 1;
+}
+
+
 int main(int argc, char *argv[]) {
 	mbr boot;
+	char * disk;
+	int verbose = 0;
+	int ok;
 
-	if (argc != 2) {
-		fprintf(stderr, "uso: %s dispositivo\n", argv[0]);
+	if (argc == 3 && strcmp(argv[1], "-v") == 0) {
+		verbose = 1;
+		disk = argv[2];
+	} else if (argc == 2 && strcmp(argv[1], "-v") != 0) {
+		disk = argv[1];
+	} else {
+		fprintf(stderr, "uso: %s [-v] dispositivo\n", argv[0]);
+		fprintf(stderr, "  -v  muestra tambien C/H/S, atributos y el volcado hexadecimal de la tabla MBR\n");
 		return 1;
 	}
 
-	if (!read_lba_sector(argv[1], 0, (char *)&boot)) {
-		report_read_error(argv[1], 0);
+#ifdef _WIN32
+	SetConsoleOutputCP(CP_UTF8);
+#endif
+
+	if (!read_lba_sector(disk, 0, (char *)&boot)) {
+		report_read_error(disk, 0);
 		return 1;
 	}
 
 	if (!is_mbr(&boot)) {
-		fprintf(stderr, "listpart: %s no tiene la firma 0xAA55 en el sector 0, no es MBR ni GPT\n", argv[1]);
+		fprintf(stderr, "listpart: %s no tiene la firma 0xAA55 en el sector 0, no es MBR ni GPT\n", disk);
 		return 1;
+	}
+
+	if (verbose) {
+		printf("Partition table bytes (offset 446 of sector 0):\n");
+		hex_dump((char *)boot.partitions, sizeof(boot.partitions));
+		printf("\n");
 	}
 
 	if (is_protective_mbr(&boot)) {
-		fprintf(stderr, "listpart: falta imprimir los discos GPT\n");
-		return 1;
+		ok = print_gpt_disk(disk, &boot, verbose);
+	} else {
+		ok = print_mbr_disk(disk, &boot, verbose);
 	}
 
-	return print_mbr_disk(argv[1], &boot, 0) ? 0 : 1;
+	return ok ? 0 : 1;
 }
 
 
