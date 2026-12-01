@@ -16,6 +16,7 @@ Trabajos del laboratorio de Sistemas Operativos. Cada carpeta es un trabajo apar
 
 - [`Proyecto_1_Planificador/`](./Proyecto_1_Planificador): simulador de planificación de procesos con colas de prioridad (FIFO, SJF, RR y SRT). Es el del Taller 4 con más funciones, y trae un caso propio de tres colas que muestra por qué repartir los procesos en colas cambia el resultado frente a una sola.
 - [`Proyecto_2_Servidor_Archivos/`](./Proyecto_2_Servidor_Archivos): servidor y cliente en C que mueven archivos por sockets TCP, con un hilo por cliente. Tiene `put`, `get`, `list` y `exit`, usuario con clave y una carpeta de archivos por usuario.
+- [`Proyecto_Final_Visualizador_Particiones/`](./Proyecto_Final_Visualizador_Particiones): proyecto final. Programa en C que imprime la tabla de particiones de un disco, MBR o GPT, en Linux y en Windows. Solo lee el disco.
 
 ## Entorno
 

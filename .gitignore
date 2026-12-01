@@ -40,3 +40,8 @@ Proyecto_2_Servidor_Archivos/client_files/
 
 # Taller 7 (sistemas de archivos): binario del programa
 Taller_7_Sistemas_De_Archivos/info_archivo
+
+# Proyecto final (visualizador de particiones): binarios y el zip de entrega
+Proyecto_Final_Visualizador_Particiones/listpart_edwarddavila_miguelperez/listpart
+Proyecto_Final_Visualizador_Particiones/listpart_edwarddavila_miguelperez/listpart.exe
+Proyecto_Final_Visualizador_Particiones/*.zip
